@@ -1,8 +1,9 @@
-import type { Hal } from '../sim/hal'
+import { compileTick } from '../sim/compile'
+import type { PlayerTick } from '../sim/compile'
+import { createHal } from '../sim/hal-factory'
 import { createPlant, itemPresent, readEncoder, readTemp, snapshot, stepPlant } from '../sim/plant'
 import type { Plant } from '../sim/plant'
 import { mulberry32 } from '../sim/prng'
-import { compileTick, type PlayerTick } from '../sim/simulate'
 import type { CheckResult, Frame, RunResult, RunStats } from '../sim/types'
 import type { Scenario } from '../game/scenario'
 import { evaluate } from '../game/scoring'
@@ -16,11 +17,11 @@ import {
   traceOf,
 } from './events'
 import type { BusIndex } from './events'
-import { cloneWorld, getNode, ledForState } from './model'
+import { cloneWorld, CONTROLLER_PATH, getNode, ledForState } from './model'
 import type { BusEvent, NodeSnapshot, World } from './model'
 import { createObservation, observePlant } from './observe'
 
-export const CONTROLLER_PATH = '/opt/sel1/controller.js'
+export { CONTROLLER_PATH }
 
 /** Cenário do F0 + o parque. A DSL de falhas entra no F1. */
 export interface WorldScenario extends Scenario {
@@ -44,60 +45,6 @@ export interface WorldRunResult {
 }
 
 const wallNow = () => performance.now()
-
-function describe(value: unknown): string {
-  if (value === undefined) return 'undefined'
-  if (value === null) return 'null'
-  if (typeof value === 'number' && Number.isNaN(value)) return 'NaN'
-  if (typeof value === 'string') return JSON.stringify(value)
-  if (typeof value === 'object') {
-    try {
-      return JSON.stringify(value)
-    } catch {
-      return String(value)
-    }
-  }
-  return String(value)
-}
-
-function assertFinite(value: unknown, fnName: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`io.${fnName} esperava um número finito, recebeu ${describe(value)}`)
-  }
-  return value
-}
-
-/** F1: vira `sim/hal-factory.ts` quando o loop legado for aposentado. */
-function createHal(plant: Plant, bus: BusEvent[]): Hal {
-  return {
-    now: () => Math.round(plant.t * 1000) / 1000,
-    readTemp: () => readTemp(plant),
-    itemPresent: () => itemPresent(plant),
-    readEncoder: () => readEncoder(plant),
-    setBelt: (pwm) => {
-      plant.beltPwm = Math.min(255, Math.max(0, assertFinite(pwm, 'setBelt')))
-    },
-    setHeater: (on) => {
-      if (typeof on !== 'boolean') {
-        throw new Error(`io.setHeater esperava boolean, recebeu ${describe(on)}`)
-      }
-      plant.heaterOn = on
-    },
-    setArm: (pos) => {
-      plant.armTarget = Math.min(100, Math.max(0, assertFinite(pos, 'setArm')))
-    },
-    log: (...args) => {
-      emit(bus, {
-        t: plant.t,
-        nodeId: 'plc-1',
-        source: 'app',
-        level: 'info',
-        unit: 'sel1.service',
-        msg: args.map(describe).join(' '),
-      })
-    },
-  }
-}
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 
@@ -188,7 +135,16 @@ export function simulateWorld(source: string, scenario: WorldScenario): WorldRun
   }
 
   if (tickFn) {
-    const hal = createHal(plant, world.bus)
+    const hal = createHal(plant, (msg) =>
+      emit(world.bus, {
+        t: plant.t,
+        nodeId: 'plc-1',
+        source: 'app',
+        level: 'info',
+        unit: 'sel1.service',
+        msg,
+      }),
+    )
     const realRandom = Math.random
     Math.random = mulberry32(cfg.seed ^ 0x9e3779b9)
     try {
@@ -235,6 +191,45 @@ export function simulateWorld(source: string, scenario: WorldScenario): WorldRun
     checks,
     pass: checks.every((c) => c.ok),
     nodes: frames[frames.length - 1]?.nodes ?? [],
+    world,
+  }
+}
+
+/**
+ * Resultado de um turno que não chegou a rodar: worker morto, watchdog.
+ * Devolve a mesma forma para a UI não ter dois caminhos — o terminal abre no
+ * parque com o boot e sem evidência, e o painel mostra o check de execução.
+ */
+export function failedWorldRun(scenario: WorldScenario, crashed: string): WorldRunResult {
+  const world = cloneWorld(scenario.estate)
+  world.t = 0
+  world.bus = []
+  world.seed = scenario.plant.seed
+  seedBootEvents(world)
+
+  const stats: RunStats = {
+    durationSim: 0,
+    wallMs: 0,
+    ticks: 0,
+    sealed: 0,
+    spawned: 0,
+    maxTempC: 0,
+    minTempC: 0,
+    thermalTrips: 0,
+    maxStallSec: 0,
+    minTempAfterSealC: null,
+  }
+  const asRun: RunResult = { crashed, frames: [], events: [], stats, checks: [], pass: false }
+  const checks = evaluate(asRun, scenario)
+
+  return {
+    crashed,
+    frames: [],
+    bus: world.bus,
+    stats,
+    checks,
+    pass: false,
+    nodes: [],
     world,
   }
 }

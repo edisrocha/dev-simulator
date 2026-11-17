@@ -1,121 +1,258 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, PointerEvent } from 'react'
 import type { Hypothesis } from './game/scenario'
 import { FIRST_SCENARIO } from './game/scenarios'
-import type { RunResult } from './sim/types'
+import { applyReboot } from './world/actions'
+import { CONTROLLER_PATH } from './world/model'
+import type { World } from './world/model'
+import { failedWorldRun } from './world/simulate'
+import type { WorldRunResult } from './world/simulate'
 import { DiagnosePanel } from './ui/DiagnosePanel'
 import { Editor } from './ui/Editor'
-import { LogPanel } from './ui/LogPanel'
-import { MachineCanvas } from './ui/MachineCanvas'
-import { Telemetry } from './ui/Telemetry'
+import { Estate } from './ui/Estate'
+import { Terminal } from './ui/Terminal'
 import { TicketPanel } from './ui/TicketPanel'
 
 const SCENARIO = FIRST_SCENARIO
 
-function watchdogResult(): RunResult {
-  return {
-    crashed: 'watchdog: o ciclo passou de 4 s de tempo real e a máquina foi reiniciada (loop infinito?)',
-    frames: [],
-    events: [],
-    stats: {
-      durationSim: 0,
-      wallMs: 4000,
-      ticks: 0,
-      sealed: 0,
-      spawned: 0,
-      maxTempC: 0,
-      minTempC: 0,
-      thermalTrips: 0,
-      maxStallSec: 0,
-      minTempAfterSealC: null,
-    },
-    checks: [
-      {
-        id: 'execucao',
-        label: 'O controlador roda sem travar a máquina',
-        ok: false,
-        detail: 'o ciclo não terminou em 4 s de tempo real',
-      },
-    ],
-    pass: false,
+const LAYOUT_KEY = 'sel1.layout.v1'
+const DEFAULT_COLS: [number, number, number] = [32, 38, 30]
+const MIN_COL = 16
+
+type Cols = [number, number, number]
+
+function loadCols(): Cols {
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_KEY)
+    if (raw === null) return DEFAULT_COLS
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return DEFAULT_COLS
+    const nums = parsed.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    if (nums.length !== 3) return DEFAULT_COLS
+    const sum = nums.reduce((total, value) => total + value, 0)
+    if (Math.abs(sum - 100) > 0.5 || nums.some((value) => value < MIN_COL)) return DEFAULT_COLS
+    return [nums[0] ?? 32, nums[1] ?? 38, nums[2] ?? 30]
+  } catch {
+    return DEFAULT_COLS
   }
+}
+
+function saveCols(cols: Cols): void {
+  try {
+    window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(cols))
+  } catch {
+    // localStorage bloqueado: a sessão continua com as larguras em memória
+  }
+}
+
+interface Drag {
+  index: 1 | 2
+  startX: number
+  width: number
+  base: Cols
+  /** última largura calculada: não depende do render ter acontecido */
+  next: Cols
 }
 
 export function App() {
   const [source, setSource] = useState(SCENARIO.broken)
-  const [result, setResult] = useState<RunResult | null>(null)
+  const [result, setResult] = useState<WorldRunResult | null>(null)
+  const [world, setWorld] = useState<World>(() => SCENARIO.estate)
   const [running, setRunning] = useState(false)
   const [diagnosed, setDiagnosed] = useState(false)
   const [wrong, setWrong] = useState<string[]>([])
   const [hintLevel, setHintLevel] = useState(0)
-  const [cursor, setCursor] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState(4)
-  const cursorRef = useRef(0)
+  const [host, setHost] = useState('plc-1')
+  const [rebootCount, setRebootCount] = useState(0)
+  const [reincided, setReincided] = useState(false)
+  const [focusLine, setFocusLine] = useState<{ line: number; seq: number } | undefined>(undefined)
+  const [cols, setCols] = useState<Cols>(loadCols)
+  const [dragging, setDragging] = useState(false)
 
-  const runTurno = useCallback(() => {
-    if (running) return
+  const startedRef = useRef(false)
+  const runningRef = useRef(false)
+  const worldRef = useRef(world)
+  worldRef.current = world
+  const colsRef = useRef(cols)
+  colsRef.current = cols
+  const rebootArmedRef = useRef(false)
+  const focusSeqRef = useRef(0)
+  const workspaceRef = useRef<HTMLDivElement | null>(null)
+  const midRef = useRef<HTMLElement | null>(null)
+  const dragRef = useRef<Drag | null>(null)
+  const runCountRef = useRef(0)
+
+  const runTurno = useCallback((nextSource: string) => {
+    if (runningRef.current) return
+    runningRef.current = true
     setRunning(true)
-    const worker = new Worker(new URL('./sim/runner.worker.ts', import.meta.url), { type: 'module' })
+
+    const worker = new Worker(new URL('./sim/runner.worker.ts', import.meta.url), {
+      type: 'module',
+    })
     let done = false
 
-    const finish = (next: RunResult) => {
+    const finish = (next: WorldRunResult) => {
       if (done) return
       done = true
       worker.terminate()
+      runningRef.current = false
       setRunning(false)
       setResult(next)
-      cursorRef.current = 0
-      setCursor(0)
-      setPlaying(next.frames.length > 1)
+      setWorld(next.world)
+      setReincided(rebootArmedRef.current)
+      rebootArmedRef.current = false
     }
 
-    const timer = window.setTimeout(() => finish(watchdogResult()), 4000)
+    const timer = window.setTimeout(
+      () =>
+        finish(
+          failedWorldRun(
+            SCENARIO,
+            'watchdog: o ciclo passou de 4 s de tempo real e a máquina foi reiniciada (loop infinito?)',
+          ),
+        ),
+      4000,
+    )
 
-    worker.onmessage = (ev: MessageEvent<RunResult>) => {
+    worker.onmessage = (event: MessageEvent<WorldRunResult>) => {
       window.clearTimeout(timer)
-      finish(ev.data)
+      finish(event.data)
     }
-    worker.onerror = (ev) => {
+    worker.onerror = (event) => {
       window.clearTimeout(timer)
-      const base = watchdogResult()
-      finish({ ...base, crashed: ev.message || 'o worker morreu' })
+      finish(failedWorldRun(SCENARIO, event.message || 'o worker morreu'))
     }
 
-    worker.postMessage({ source, scenarioId: SCENARIO.meta.id })
-  }, [running, source])
+    worker.postMessage({ source: nextSource, scenarioId: SCENARIO.meta.id })
+  }, [])
+
+  // O turno já aconteceu quando a tela abre: roda o código entregue ao jogador
+  // uma vez e é o resultado dessa execução que o terminal lê. A ref impede o
+  // segundo disparo do StrictMode.
+  useEffect(() => {
+    if (startedRef.current) return
+    startedRef.current = true
+    runTurno(SCENARIO.broken)
+  }, [runTurno])
+
+  const scrollMidToBottom = useCallback(() => {
+    const mid = midRef.current
+    if (mid) mid.scrollTop = mid.scrollHeight
+  }, [])
+
+  // O turno inicial não rouba a rolagem: a tela abre no chamado. Depois, cada
+  // execução e o diagnóstico levam o jogador ao painel que acabou de mudar.
+  useEffect(() => {
+    if (result === null) return
+    runCountRef.current += 1
+    if (runCountRef.current === 1) return
+    scrollMidToBottom()
+  }, [result, scrollMidToBottom])
 
   useEffect(() => {
-    if (!playing || !result || result.frames.length < 2) return
-    let raf = 0
-    let last = performance.now()
-    const max = result.frames.length - 1
-    const step = (now: number) => {
-      const dt = (now - last) / 1000
-      last = now
-      cursorRef.current = Math.min(max, cursorRef.current + dt * 10 * speed)
-      setCursor(Math.floor(cursorRef.current))
-      if (cursorRef.current >= max) {
-        setPlaying(false)
-        return
-      }
-      raf = requestAnimationFrame(step)
-    }
-    raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
-  }, [playing, result, speed])
+    if (!diagnosed) return
+    scrollMidToBottom()
+  }, [diagnosed, scrollMidToBottom])
 
-  const pickHypothesis = (h: Hypothesis) => {
-    if (h.correct) {
+  const pickHypothesis = (hypothesis: Hypothesis) => {
+    if (hypothesis.correct) {
       setDiagnosed(true)
       return
     }
-    setWrong((prev) => (prev.includes(h.id) ? prev : [...prev, h.id]))
+    setWrong((prev) => (prev.includes(hypothesis.id) ? prev : [...prev, hypothesis.id]))
   }
 
+  const selectNode = useCallback((nodeId: string) => {
+    setHost(nodeId)
+  }, [])
+
+  const focusFile = useCallback((file: string, line?: number) => {
+    if (file !== CONTROLLER_PATH) return
+    focusSeqRef.current += 1
+    setFocusLine({ line: line ?? 1, seq: focusSeqRef.current })
+  }, [])
+
+  const rebootNode = useCallback((nodeId: string) => {
+    const current = worldRef.current
+    const lost = current.bus.filter((event) => event.nodeId === nodeId).length
+    setWorld(applyReboot(current, nodeId))
+    setRebootCount((count) => count + 1)
+    rebootArmedRef.current = true
+    return lost
+  }, [])
+
+  const startDrag = (index: 1 | 2) => (event: PointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth <= 1280) return
+    const workspace = workspaceRef.current
+    if (!workspace) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = {
+      index,
+      startX: event.clientX,
+      width: workspace.getBoundingClientRect().width,
+      base: colsRef.current,
+      next: colsRef.current,
+    }
+    setDragging(true)
+  }
+
+  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    const delta = ((event.clientX - drag.startX) / drag.width) * 100
+    const [baseLeft, baseMid, baseRight] = drag.base
+    let left = baseLeft
+    let mid = baseMid
+    let right = baseRight
+    if (drag.index === 1) {
+      left += delta
+      mid -= delta
+    } else {
+      mid += delta
+      right -= delta
+    }
+    if (left < MIN_COL) {
+      mid -= MIN_COL - left
+      left = MIN_COL
+    }
+    if (mid < MIN_COL) {
+      if (drag.index === 1) left -= MIN_COL - mid
+      else right -= MIN_COL - mid
+      mid = MIN_COL
+    }
+    if (right < MIN_COL) {
+      mid -= MIN_COL - right
+      right = MIN_COL
+    }
+    if (left < MIN_COL || mid < MIN_COL || right < MIN_COL) return
+    const next: Cols = [left, mid, right]
+    drag.next = next
+    setCols(next)
+  }
+
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    dragRef.current = null
+    setDragging(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    saveCols(drag.next)
+  }
+
+  const hostNode = world.nodes.find((node) => node.id === host) ?? world.nodes[0]
   const frames = result?.frames ?? []
-  const frame = frames.length > 0 ? frames[Math.min(cursor, frames.length - 1)] ?? null : null
   const locked = !diagnosed
   const showDebrief = diagnosed && result?.pass === true
+  const okCount = result?.checks.filter((check) => check.ok).length ?? 0
+  const gridStyle = {
+    '--col-1': `${cols[0]}fr`,
+    '--col-2': `${cols[1]}fr`,
+    '--col-3': `${cols[2]}fr`,
+  } as CSSProperties
 
   return (
     <div className="app">
@@ -125,39 +262,84 @@ export function App() {
           <span className="muted small">turno de operação · capítulo {SCENARIO.meta.chapter}</span>
         </div>
         <div className="status">
-          {running ? (
-            <span className="chip chip-run">simulando…</span>
-          ) : result ? (
+          {running && <span className="chip chip-run">simulando…</span>}
+          {result !== null && (
             <span className={`chip ${result.pass ? 'chip-ok' : 'chip-bad'}`}>
               {result.pass ? 'turno cumprido' : 'turno perdido'}
             </span>
-          ) : (
-            <span className="chip">aguardando o primeiro turno</span>
           )}
+          {rebootCount > 0 && <span className="chip">{rebootCount} reboot(s)</span>}
+          {result === null && !running && <span className="chip">aguardando o turno</span>}
         </div>
       </header>
 
-      <main className="layout">
-        <section className="col">
+      <div
+        ref={workspaceRef}
+        className={`workspace ${dragging ? 'dragging' : ''}`}
+        style={gridStyle}
+      >
+        {hostNode ? (
+          <Terminal
+            world={world}
+            node={hostNode}
+            ready={result !== null}
+            editablePath={CONTROLLER_PATH}
+            locked={locked}
+            onHost={selectNode}
+            onFocus={focusFile}
+            onReboot={rebootNode}
+          />
+        ) : null}
+
+        <div
+          className="divider divider-1"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="redimensionar terminal e editor"
+          onPointerDown={startDrag(1)}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        />
+
+        <section
+          ref={midRef}
+          className="zone zone-mid"
+          aria-label="Chamado, editor e resultado"
+        >
           <TicketPanel
             scenario={SCENARIO}
             hintLevel={hintLevel}
-            onHint={() => setHintLevel((n) => Math.min(n + 1, SCENARIO.hints.length))}
+            onHint={() => setHintLevel((level) => Math.min(level + 1, SCENARIO.hints.length))}
+            compact
           />
 
           <div className="card editor-card">
             <div className="card-head">
-              <span className="file">controlador.js</span>
+              <span className="file">{CONTROLLER_PATH}</span>
               <span className={`lock ${locked ? 'locked' : 'unlocked'}`}>
                 {locked ? 'bloqueado até diagnosticar' : 'editável'}
               </span>
             </div>
-            <Editor value={source} onChange={setSource} readOnly={locked} />
+            <Editor
+              value={source}
+              onChange={(next) => {
+                setSource(next)
+                // mexeu no código: não é mais "reiniciou e repetiu o mesmo arquivo"
+                rebootArmedRef.current = false
+              }}
+              readOnly={locked}
+              focusLine={focusLine}
+            />
             <div className="card-actions">
-              <button className="primary" onClick={runTurno} disabled={running}>
-                {running ? 'simulando…' : result ? 'Rodar de novo' : 'Rodar turno (120 s)'}
+              <button className="primary" onClick={() => runTurno(source)} disabled={running}>
+                {running ? 'simulando…' : result !== null ? 'Rodar de novo' : 'Rodar turno (120 s)'}
               </button>
-              <button className="ghost" onClick={() => setSource(SCENARIO.broken)} disabled={running}>
+              <button
+                className="ghost"
+                onClick={() => setSource(SCENARIO.broken)}
+                disabled={running}
+              >
                 Restaurar original
               </button>
               <span className="muted small">
@@ -166,32 +348,35 @@ export function App() {
             </div>
           </div>
 
-          {!diagnosed && result && (
-            <DiagnosePanel
-              hypotheses={SCENARIO.hypotheses}
-              wrong={wrong}
-              onPick={pickHypothesis}
-            />
+          {!diagnosed && result !== null && (
+            <DiagnosePanel hypotheses={SCENARIO.hypotheses} wrong={wrong} onPick={pickHypothesis} />
           )}
 
-          {diagnosed && result && (
-            <div className="card">
+          {diagnosed && result !== null && (
+            <div className="card result-card">
               <div className="card-head">
                 <span className="file">resultado do turno</span>
                 <span className="muted small">
-                  {result.stats.sealed}/{result.stats.spawned} seladas · pico{' '}
-                  {result.stats.maxTempC.toFixed(1)} °C · pior espera{' '}
-                  {result.stats.maxStallSec.toFixed(1)} s · {result.stats.wallMs.toFixed(0)} ms de CPU
+                  checks {okCount}/{result.checks.length} · {result.stats.sealed}/
+                  {result.stats.spawned} seladas · pico {result.stats.maxTempC.toFixed(1)} °C · pior
+                  espera {result.stats.maxStallSec.toFixed(1)} s · {result.stats.wallMs.toFixed(0)} ms
+                  de CPU
                 </span>
               </div>
-              {result.crashed && <p className="crash">{result.crashed}</p>}
+              {result.crashed !== null && <p className="crash">{result.crashed}</p>}
+              {reincided && (
+                <p className="notice">
+                  o mesmo defeito voltou — reiniciar não muda o código, e os números deste turno são
+                  os mesmos do turno quebrado.
+                </p>
+              )}
               <ul className="checks">
-                {result.checks.map((c) => (
-                  <li key={c.id} className={c.ok ? 'ok' : 'bad'}>
-                    <span className="mark">{c.ok ? '✓' : '✗'}</span>
+                {result.checks.map((check) => (
+                  <li key={check.id} className={check.ok ? 'ok' : 'bad'}>
+                    <span className="mark">{check.ok ? '✓' : '✗'}</span>
                     <span>
-                      <strong>{c.label}</strong>
-                      <em>{c.detail}</em>
+                      <strong>{check.label}</strong>
+                      <em>{check.detail}</em>
                     </span>
                   </li>
                 ))}
@@ -209,63 +394,31 @@ export function App() {
                 ))}
               </ul>
               <p className="muted small">
-                Fim do F0. O próximo turno chega no capítulo 2 (contagem fantasma).
+                Fim do F0.5. O próximo turno chega no capítulo 2 (contagem fantasma).
               </p>
             </div>
           )}
         </section>
 
-        <section className="col">
-          <div className="card canvas-card">
-            <MachineCanvas frame={frame} />
-          </div>
+        <div
+          className="divider divider-2"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="redimensionar editor e parque"
+          onPointerDown={startDrag(2)}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        />
 
-          <div className="card canvas-card">
-            <div className="card-head">
-              <span className="file">telemetria</span>
-              <span className="muted small">
-                {frame ? `t = ${frame.t.toFixed(1)} s` : 'sem dados do turno'}
-              </span>
-            </div>
-            <Telemetry frames={frames} cursor={cursor} duration={SCENARIO.plant.durationSec} />
-            <div className="playback">
-              <button
-                className="ghost"
-                onClick={() => {
-                  if (cursorRef.current >= frames.length - 1) cursorRef.current = 0
-                  setPlaying((p) => !p)
-                }}
-                disabled={frames.length < 2}
-              >
-                {playing ? 'pausar' : 'reproduzir'}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, frames.length - 1)}
-                value={Math.min(cursor, Math.max(0, frames.length - 1))}
-                onChange={(e) => {
-                  setPlaying(false)
-                  cursorRef.current = Number(e.target.value)
-                  setCursor(Number(e.target.value))
-                }}
-                disabled={frames.length < 2}
-              />
-              {[1, 4, 16].map((s) => (
-                <button
-                  key={s}
-                  className={`ghost small ${speed === s ? 'active' : ''}`}
-                  onClick={() => setSpeed(s)}
-                >
-                  {s}×
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <LogPanel events={result?.events ?? []} />
-        </section>
-      </main>
+        <Estate
+          world={world}
+          selected={host}
+          onSelect={selectNode}
+          frames={frames}
+          duration={SCENARIO.plant.durationSec}
+        />
+      </div>
     </div>
   )
 }

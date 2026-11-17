@@ -1,12 +1,12 @@
-import type { Scenario } from '../scenario'
-import { s01 } from './s01'
+import type { WorldScenario } from '../../world/simulate'
+import { s01World } from './s01-world'
 
-export const SCENARIOS: Scenario[] = [s01]
+export const SCENARIOS: WorldScenario[] = [s01World]
 
-export function getScenario(id: string): Scenario {
+export function getWorldScenario(id: string): WorldScenario {
   const found = SCENARIOS.find((s) => s.meta.id === id)
   if (!found) throw new Error(`cenário desconhecido: ${id}`)
   return found
 }
 
-export const FIRST_SCENARIO = s01
+export const FIRST_SCENARIO: WorldScenario = s01World

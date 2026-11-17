@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { s01 } from '../../game/scenarios/s01'
 import { s01World } from '../../game/scenarios/s01-world'
-import { simulate } from '../../sim/simulate'
 import {
   LED_WINDOW_SEC,
   createBusIndex,
@@ -37,20 +36,52 @@ describe('parque', () => {
 })
 
 describe('turno 1 dentro do mundo', () => {
-  it('roda igual ao loop do F0', () => {
-    const world = simulateWorld(s01.broken, s01World)
-    const legacy = simulate(s01.broken, s01)
-    expect(world.stats.spawned).toBe(legacy.stats.spawned)
-    expect(world.stats.sealed).toBe(legacy.stats.sealed)
-    expect(world.stats.maxStallSec).toBeCloseTo(legacy.stats.maxStallSec, 5)
-    expect(world.pass).toBe(false)
-    expect(world.checks.map((c) => c.id)).toEqual(legacy.checks.map((c) => c.id))
+  it('o código quebrado tem os números do F0 (asserção absoluta)', () => {
+    // Números medidos em 17/nov/2026, com o cenário s01 intocado:
+    //   spawned 20, sealed 4, maxStallSec 92.43999999999376,
+    //   maxTempC 179.5394162046998, minTempAfterSealC 27.245143359591502,
+    //   thermalTrips 0, 6000 ticks, 1201 frames.
+    // Se este teste quebrar sem o cenário mudar, algo na física/HAL mudou.
+    const run = simulateWorld(s01.broken, s01World)
+    expect(run.crashed).toBeNull()
+    expect(run.stats.spawned).toBe(20)
+    expect(run.stats.sealed).toBe(4)
+    expect(run.stats.maxStallSec).toBeCloseTo(92.44, 2)
+    expect(run.stats.maxTempC).toBeCloseTo(179.5394, 3)
+    expect(run.stats.minTempAfterSealC).toBeCloseTo(27.2451, 3)
+    expect(run.stats.thermalTrips).toBe(0)
+    expect(run.pass).toBe(false)
+    expect(run.checks.map((c) => `${c.id}:${c.ok}`)).toEqual([
+      'selagem:false',
+      'termico:true',
+      'fila:false',
+      'faixa:false',
+    ])
   })
 
-  it('o fix canônico cumpre o turno', () => {
-    const world = simulateWorld(s01.fixed, s01World)
-    expect(world.crashed).toBeNull()
-    expect(world.pass).toBe(true)
+  it('o fix canônico cumpre o turno (asserção absoluta)', () => {
+    // Medido junto: 20 de 20 seladas, pior espera 10.62 s, pico 179.5783 °C,
+    // mínimo depois da primeira selagem 153.2682 °C.
+    const run = simulateWorld(s01.fixed, s01World)
+    expect(run.crashed).toBeNull()
+    expect(run.stats.sealed).toBe(20)
+    expect(run.stats.spawned).toBe(20)
+    expect(run.stats.maxStallSec).toBeCloseTo(10.62, 1)
+    expect(run.stats.maxTempC).toBeCloseTo(179.5783, 3)
+    expect(run.stats.minTempAfterSealC).toBeCloseTo(153.2682, 3)
+    expect(run.checks.map((c) => `${c.id}:${c.ok}`)).toEqual([
+      'selagem:true',
+      'termico:true',
+      'fila:true',
+      'faixa:true',
+    ])
+    expect(run.pass).toBe(true)
+  })
+
+  it('roda 120 s simulados em menos de 1 s de tempo real', () => {
+    const run = simulateWorld(s01.fixed, s01World)
+    expect(run.stats.ticks).toBe(s01.plant.tickHz * s01.plant.durationSec)
+    expect(run.stats.wallMs).toBeLessThan(1000)
   })
 
   it('é determinístico', () => {
@@ -70,6 +101,23 @@ describe('turno 1 dentro do mundo', () => {
   it('devolve o mundo final com o código do jogador gravado', () => {
     const run = simulateWorld(s01.broken, s01World)
     expect(getNode(run.world, 'plc-1').files[CONTROLLER_PATH]?.content).toBe(s01.broken)
+  })
+})
+
+describe('o código do jogador é contido pelo motor', () => {
+  it('bloqueia relógio real', () => {
+    const run = simulateWorld('function tick() { const t = Date.now(); }', s01World)
+    expect(run.crashed).toMatch(/tempo real bloqueado/)
+  })
+
+  it('denuncia atuador alimentado com valor inválido', () => {
+    const run = simulateWorld('function tick(dt, io) { io.setBelt(NaN); }', s01World)
+    expect(run.crashed).toMatch(/setBelt/)
+  })
+
+  it('avisa quando falta o ponto de entrada', () => {
+    const run = simulateWorld('const x = 1;', s01World)
+    expect(run.crashed).toMatch(/tick\(dt, io\)/)
   })
 })
 

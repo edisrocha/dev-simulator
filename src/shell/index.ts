@@ -34,7 +34,7 @@ export function runShell(input: string, ctx: ShellCtx): ShellResult {
     return {
       lines: [
         { kind: 'err', text: `comando não encontrado: ${command.cmd}` },
-        { kind: 'meta', text: 'use help para ver os 10 comandos' },
+        { kind: 'meta', text: 'use help para ver os 11 comandos' },
       ],
     }
   }

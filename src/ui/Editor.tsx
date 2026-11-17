@@ -9,6 +9,13 @@ interface Props {
   value: string
   onChange: (next: string) => void
   readOnly: boolean
+  /**
+   * Pedido de posicionamento vindo do terminal (link de log ou `edit`).
+   * `seq` muda a cada pedido: clicar duas vezes na mesma linha reposiciona.
+   * Posicionar funciona com o editor bloqueado — o que o gate de diagnóstico
+   * impede é *editar*, não ver. `readOnly` continua mandando.
+   */
+  focusLine?: { line: number; seq: number }
 }
 
 const EDITOR_THEME = EditorView.theme({
@@ -19,12 +26,13 @@ const EDITOR_THEME = EditorView.theme({
   '.cm-activeLineGutter': { backgroundColor: '#161b22', color: '#8b949e' },
 })
 
-export function Editor({ value, onChange, readOnly }: Props) {
+export function Editor({ value, onChange, readOnly, focusLine }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const lockRef = useRef(new Compartment())
   const changeRef = useRef(onChange)
   changeRef.current = onChange
+  const focusSeq = focusLine?.seq ?? 0
 
   useEffect(() => {
     if (!hostRef.current) return
@@ -77,6 +85,17 @@ export function Editor({ value, onChange, readOnly }: Props) {
       ]),
     })
   }, [readOnly])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || focusSeq === 0 || !focusLine) return
+    const line = Math.min(Math.max(1, Math.floor(focusLine.line)), view.state.doc.lines)
+    const info = view.state.doc.line(line)
+    view.dispatch({ selection: { anchor: info.from }, scrollIntoView: true })
+    view.focus()
+    // só o pedido novo reposiciona: re-render por digitação não move o cursor
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSeq])
 
   return <div className="editor-host" ref={hostRef} />
 }

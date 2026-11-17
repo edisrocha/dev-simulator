@@ -41,7 +41,7 @@ describe('parser', () => {
 
 describe('help', () => {
   it('lista exatamente os comandos que existem', () => {
-    expect(COMMANDS.size).toBe(10)
+    expect(COMMANDS.size).toBe(11)
     const listed = HELP.map((h) => h.usage.split(' ')[0] ?? '').sort()
     expect(listed).toEqual([...COMMANDS.keys()].sort())
   })
@@ -207,9 +207,37 @@ describe('ssh e edit', () => {
   })
 })
 
+describe('reboot', () => {
+  it('devolve a intenção e não muta o mundo', () => {
+    const world = createEstate()
+    const before = JSON.stringify(world)
+    const result = runShell('reboot', { host: 'plc-1', world })
+    expect(result.reboot).toBe('plc-1')
+    expect(JSON.stringify(world)).toBe(before)
+  })
+
+  it('reinicia outro host por nome ou IP', () => {
+    expect(runShell('reboot srv-1', at()).reboot).toBe('srv-1')
+    expect(runShell('reboot 10.20.0.32', at()).reboot).toBe('db-1')
+  })
+
+  it('avisa que o código em execução é o mesmo arquivo', () => {
+    const lines = text(runShell('reboot', at()).lines)
+    expect(lines).toContain('/opt/sel1/controller.js')
+    expect(lines).toContain('não modificado')
+    expect(lines).toContain('journal deste nó começa do zero')
+  })
+
+  it('recusa host desconhecido e uso errado', () => {
+    expect(runShell('reboot nada', at()).lines[0]?.kind).toBe('err')
+    expect(runShell('reboot a b', at()).lines[0]?.kind).toBe('err')
+    expect(runShell('reboot a b', at()).reboot).toBeUndefined()
+  })
+})
+
 describe('contrato do console', () => {
   it('erro de uso vira linha, não exceção', () => {
-    for (const input of ['cat', 'tail -n', 'grep so-um', 'sensors agora', 'ssh a b', 'ls a b']) {
+    for (const input of ['cat', 'tail -n', 'grep so-um', 'sensors agora', 'ssh a b', 'ls a b', 'reboot a b']) {
       const lines = runShell(input, at()).lines
       expect(lines).toHaveLength(1)
       expect(lines[0]?.kind).toBe('err')
@@ -234,6 +262,8 @@ describe('contrato do console', () => {
       'grep -i temp /etc/sel1.conf',
       'ssh srv-1',
       'edit /opt/sel1/controller.js',
+      'reboot',
+      'reboot srv-1',
     ]) {
       runShell(input, { host: 'plc-1', world })
     }

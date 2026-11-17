@@ -136,6 +136,9 @@ const file = (path: string, content: string, mode = '0644'): VFile => ({
   mtime: 0,
 })
 
+/** Arquivo do controlador: o único que o jogador edita. */
+export const CONTROLLER_PATH = '/opt/sel1/controller.js'
+
 /**
  * O parque de teste: 6 nós em três tiers.
  * Os tiers são as mesmas camadas do portão de diagnóstico
@@ -200,7 +203,7 @@ export function createEstate(): World {
         uptimeSec: 86400,
         files: {
           // o cenário sobrescreve com o código do jogador
-          '/opt/sel1/controller.js': file('/opt/sel1/controller.js', '// carregado pelo cenário\n'),
+          [CONTROLLER_PATH]: file(CONTROLLER_PATH, '// carregado pelo cenário\n'),
           '/etc/sel1.conf': file(
             '/etc/sel1.conf',
             'cycle_hz=50\nsetpoint_c=180\nhysteresis_c=2\nthermocouple=/dev/ttyS0\n',

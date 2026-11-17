@@ -5,12 +5,14 @@ interface Props {
   scenario: Scenario
   hintLevel: number
   onHint: () => void
+  /** coluna do meio: chamado precisa caber ao lado do editor */
+  compact?: boolean
 }
 
-export function TicketPanel({ scenario, hintLevel, onHint }: Props) {
+export function TicketPanel({ scenario, hintLevel, onHint, compact = false }: Props) {
   const { meta, goals, hints } = scenario
   return (
-    <div className="card">
+    <div className="card ticket">
       <div className="ticket-head">
         <span className="chip">turno {meta.chapter}</span>
         <span className="muted small">{meta.ticket}</span>
@@ -18,27 +20,20 @@ export function TicketPanel({ scenario, hintLevel, onHint }: Props) {
       <h1>{meta.title}</h1>
       <p className="symptom">{meta.symptom}</p>
 
-      <div className="goals">
-        <span className="goals-title">O que conta como turno bom</span>
-        <ul>
-          <li>pelo menos {Math.round(goals.minSealedRatio * 100)}% das embalagens seladas</li>
-          <li>o forno nunca dispara o limite térmico</li>
-          <li>nenhuma peça trava no batente por mais de {goals.maxStallSec} s</li>
-        </ul>
+      <div className={compact ? 'ticket-more' : undefined}>
+        {compact ? (
+          <details className="ticket-details">
+            <summary>contexto do turno e contrato da máquina (io)</summary>
+            <Goals goals={goals} />
+            <IoDocs />
+          </details>
+        ) : (
+          <>
+            <Goals goals={goals} />
+            <IoDocs />
+          </>
+        )}
       </div>
-
-      <details className="io-docs">
-        <summary>Contrato da máquina (io)</summary>
-        <div className="io-list">
-          {HAL_DOCS.map((doc) => (
-            <div key={doc.sig} className="io-row">
-              <code>{doc.sig}</code>
-              <span>{doc.desc}</span>
-              {doc.caveat && <em className="warn">{doc.caveat}</em>}
-            </div>
-          ))}
-        </div>
-      </details>
 
       <div className="hints">
         <button className="ghost" onClick={onHint} disabled={hintLevel >= hints.length}>
@@ -52,5 +47,35 @@ export function TicketPanel({ scenario, hintLevel, onHint }: Props) {
         ))}
       </div>
     </div>
+  )
+}
+
+function Goals({ goals }: { goals: Scenario['goals'] }) {
+  return (
+    <div className="goals">
+      <span className="goals-title">O que conta como turno bom</span>
+      <ul>
+        <li>pelo menos {Math.round(goals.minSealedRatio * 100)}% das embalagens seladas</li>
+        <li>o forno nunca dispara o limite térmico</li>
+        <li>nenhuma peça trava no batente por mais de {goals.maxStallSec} s</li>
+      </ul>
+    </div>
+  )
+}
+
+function IoDocs() {
+  return (
+    <details className="io-docs">
+      <summary>Contrato da máquina (io)</summary>
+      <div className="io-list">
+        {HAL_DOCS.map((doc) => (
+          <div key={doc.sig} className="io-row">
+            <code>{doc.sig}</code>
+            <span>{doc.desc}</span>
+            {doc.caveat && <em className="warn">{doc.caveat}</em>}
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }

@@ -1,5 +1,5 @@
 import { eventsFor } from '../world/events'
-import { getNode } from '../world/model'
+import { CONTROLLER_PATH, getNode } from '../world/model'
 import type { BusEvent, Device, Level, World } from '../world/model'
 import { ShellError } from './error'
 import { getFile, listDir, resolvePath } from './paths'
@@ -25,6 +25,8 @@ export interface ShellResult {
   host?: string
   /** `edit`: arquivo que a UI deve abrir no editor */
   focus?: { path: string; line?: number }
+  /** `reboot`: nó que a UI deve reiniciar (o console não muta o mundo) */
+  reboot?: string
 }
 
 type Handler = (args: string[], ctx: ShellCtx) => ShellResult
@@ -63,7 +65,7 @@ export interface HelpEntry {
 }
 
 /**
- * Dez comandos, cada um justificado por uma pergunta que o jogador precisa
+ * Onze comandos, cada um justificado por uma pergunta que o jogador precisa
  * fazer em algum turno. Nada de `find`, `ps` ou `netstat` "porque é legal".
  */
 export const HELP: HelpEntry[] = [
@@ -77,6 +79,7 @@ export const HELP: HelpEntry[] = [
   { usage: 'sensors', desc: 'o que o hardware expõe ao SO' },
   { usage: 'ssh <host>', desc: 'vai para outro nó, por nome ou IP' },
   { usage: 'edit <arquivo>', desc: 'abre o arquivo no editor' },
+  { usage: 'reboot [host]', desc: 'reinicia o nó — o código não muda' },
 ]
 
 function cmdHelp(args: string[]): ShellResult {
@@ -374,6 +377,48 @@ function cmdEdit(args: string[], ctx: ShellCtx): ShellResult {
   }
 }
 
+/**
+ * Reiniciar não conserta código.
+ *
+ * O comando devolve a **intenção** (`reboot: nodeId`); quem aplica é a UI, com
+ * `applyReboot`. Assim o console continua puro: nada aqui muta o parque.
+ * A mensagem já diz o que o jogador precisa ouvir — o arquivo em execução é o
+ * mesmo, com o mesmo mtime. O histórico que se perde é cobrado na tela, não
+ * aqui, porque só a UI sabe quantos eventos existiam.
+ */
+function cmdReboot(args: string[], ctx: ShellCtx): ShellResult {
+  if (args.length > 1) throw new ShellError('uso: reboot [host]')
+
+  let node = getNode(ctx.world, ctx.host)
+  const target = args[0]
+  if (target !== undefined) {
+    const name = target.includes('@') ? target.slice(target.indexOf('@') + 1) : target
+    const found = ctx.world.nodes.find(
+      (n) => n.id === name || n.ip === name || n.hostname === name,
+    )
+    if (found === undefined) return { lines: [fail(`reboot: não foi possível resolver "${name}"`)] }
+    node = found
+  }
+
+  const lines: ShellLine[] = [
+    note(`reiniciando ${node.hostname} (${node.ip})…`),
+    note('serviços sobem de novo, o uptime zera e o journal deste nó começa do zero.'),
+  ]
+
+  const program = getFile(node.files, CONTROLLER_PATH)
+  if (program) {
+    lines.push(
+      note(
+        `o programa em execução é ${program.path} — o mesmo arquivo, não modificado (mtime ${program.mtime.toFixed(0)}s).`,
+      ),
+    )
+  } else {
+    lines.push(note('nenhum código do jogador roda neste nó.'))
+  }
+
+  return { lines, reboot: node.id }
+}
+
 export const COMMANDS = new Map<string, Handler>([
   ['help', cmdHelp],
   ['ls', cmdLs],
@@ -385,4 +430,5 @@ export const COMMANDS = new Map<string, Handler>([
   ['sensors', cmdSensors],
   ['ssh', cmdSsh],
   ['edit', cmdEdit],
+  ['reboot', cmdReboot],
 ])

@@ -139,19 +139,31 @@ export function worstLevelIn(
 }
 
 /** Linhas de boot para o log não começar vazio. */
-export function seedBootEvents(world: World): void {
-  const boot: Array<[string, EventSource, string, string | undefined]> = [
-    ['plc-1', 'systemd', 'Started sel1.service — controlador da linha 1', 'sel1.service'],
-    ['plc-1', 'kernel', 'sel1-rtos 3.1.4 boot: thermocouple on /dev/ttyS0', undefined],
-    ['hmi-1', 'systemd', 'Started hmi.service — painel do operador', 'hmi.service'],
-    ['sw-1', 'kernel', 'switchd: 5 ports up, vlan 20', undefined],
-    ['srv-1', 'systemd', 'Started mes.service — ordens e contagem', 'mes.service'],
-    ['srv-1', 'app', 'mes: connected to db-mes:5432', 'mes.service'],
-    ['db-1', 'systemd', 'Started postgresql.service — listening on 5432', 'postgresql.service'],
-    ['nas-1', 'systemd', 'Started nfs-server.service — exporting /var/log', 'nfs-server.service'],
-  ]
+const BOOT: Array<[string, EventSource, string, string | undefined]> = [
+  ['plc-1', 'systemd', 'Started sel1.service — controlador da linha 1', 'sel1.service'],
+  ['plc-1', 'kernel', 'sel1-rtos 3.1.4 boot: thermocouple on /dev/ttyS0', undefined],
+  ['hmi-1', 'systemd', 'Started hmi.service — painel do operador', 'hmi.service'],
+  ['sw-1', 'kernel', 'switchd: 5 ports up, vlan 20', undefined],
+  ['srv-1', 'systemd', 'Started mes.service — ordens e contagem', 'mes.service'],
+  ['srv-1', 'app', 'mes: connected to db-mes:5432', 'mes.service'],
+  ['db-1', 'systemd', 'Started postgresql.service — listening on 5432', 'postgresql.service'],
+  ['nas-1', 'systemd', 'Started nfs-server.service — exporting /var/log', 'nfs-server.service'],
+]
 
-  for (const [nodeId, source, msg, unit] of boot) {
+/** Mesmas linhas do boot inicial, para um nó que reiniciou. */
+export function bootLinesFor(nodeId: string, t = 0): BusEvent[] {
+  return BOOT.filter(([id]) => id === nodeId).map(([, source, msg, unit]) => ({
+    t,
+    nodeId,
+    source,
+    level: 'info',
+    msg,
+    unit,
+  }))
+}
+
+export function seedBootEvents(world: World): void {
+  for (const [nodeId, source, msg, unit] of BOOT) {
     emit(world.bus, { t: 0, nodeId, source, level: 'info', msg, unit })
   }
 }

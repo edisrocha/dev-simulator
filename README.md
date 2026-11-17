@@ -18,20 +18,24 @@ npm run build
 
 ## Como um turno funciona
 
-1. O turno roda 120 s de tempo simulado e mostra telemetria, máquina e log.
-2. Antes de editar, você escolhe a **causa raiz** entre 4 hipóteses. Errar custa.
-3. O editor libera. Você corrige, roda de novo e vê os checks do turno.
-4. Ao passar, aparece o pós-mortem: por que aquilo acontecia e o que generalizar.
+1. Ao abrir, o turno já rodou 120 s de tempo simulado: o terminal chega com o incidente no
+   `plc-1`, o parque mostra os seis nós e o editor espera bloqueado.
+2. Você investiga pelo terminal (`journalctl`, `dmesg`, `sensors`, `ssh`) e clica nas linhas
+   de log para cair no arquivo e na linha certos. Clicar num nó do parque é o mesmo que dar
+   `ssh`.
+3. Antes de editar, você escolhe a **causa raiz** entre 4 hipóteses. Errar custa.
+4. O editor libera. Você corrige, roda de novo e vê os checks do turno.
+5. Ao passar, aparece o pós-mortem: por que aquilo acontecia e o que generalizar.
 
 ## Arquitetura
 
 ```
 src/
   sim/       planta SEL-1, HAL, loop determinístico e compileTick do código do jogador
-  world/     parque de 6 nós: arquivos, serviços, devices, links e bus de eventos
-  shell/     console de plantão: parser + 10 comandos puros
+  world/     parque de 6 nós: arquivos, serviços, devices, links, bus e reboot
+  shell/     console de plantão: parser + 11 comandos puros
   game/      tipos de cenário, cenários, avaliação
-  ui/        editor (CodeMirror), máquina (canvas), telemetria, log, diagnóstico
+  ui/        terminal, parque, detalhe do nó, editor (CodeMirror), diagnóstico
 ```
 
 Três invariantes que sustentam o aprendizado:
@@ -64,7 +68,7 @@ O jogador não recebe conclusão nenhuma — recebe três vistas do mesmo fato.
 
 ## O console
 
-Dez comandos, cada um justificado por uma pergunta que o jogador precisa fazer:
+Onze comandos, cada um justificado por uma pergunta que o jogador precisa fazer:
 
 | Comando | Pergunta que responde |
 |---|---|
@@ -78,6 +82,7 @@ Dez comandos, cada um justificado por uma pergunta que o jogador precisa fazer:
 | `sensors` | o que o hardware expõe ao SO |
 | `ssh <host>` | ir para outro nó |
 | `edit <arquivo>` | abrir o arquivo no editor |
+| `reboot [host]` | reiniciar resolve? (não: o código é o mesmo) |
 
 Regras que o código impõe de propósito:
 
@@ -94,9 +99,16 @@ Regras que o código impõe de propósito:
 - **Um comando por linha.** Sem pipes, redirecionamento ou glob — o parser recusa em vez de
   ignorar em silêncio.
 
-Ainda não está na tela: o componente de terminal é a tarefa 4 do F0.5. Até lá, o console é
-exercitado pelos testes (`src/shell/__tests__/shell.test.ts`), que rodam os dez comandos
-contra o parque real do turno 1.
+O terminal fica na zona esquerda: o prompt acompanha o nó em que você está, o histórico
+sobrevive ao `ssh` e linhas de `journalctl`/`dmesg` com `arquivo:linha` viram atalho para o
+editor. Escrever no prompt é só ler o parque — quem muda o mundo é a UI, a partir da
+intenção devolvida pelo comando.
+
+**`reboot` não conserta.** Ele reinicia o nó de verdade — uptime zera, serviços sobem de
+novo, o journal daquele nó é apagado — mas o programa em execução é o mesmo arquivo, com o
+mesmo mtime. Se você reiniciar sem mudar o código, o cartão do PLC fica verde, o histórico
+que provava o defeito se perde e o turno volta com os mesmos números (4/20 seladas, pico
+~179,5 °C). A reincidência é determinística: reiniciar é uma pausa, não um conserto.
 
 ## Escrever um cenário novo
 
@@ -118,7 +130,9 @@ saem de graça e servem como repetição espaçada do *tipo* de bug.
 
 ## Estado
 
-**F0 concluído.** Engine + 1 cenário jogável (nan/valor inválido propagado pelo filtro).
+**F0.5 concluído.** Engine + 1 cenário jogável (nan/valor inválido propagado pelo filtro),
+agora como plantão de um parque: terminal, parque e editor na mesma tela, com `reboot` que
+não conserta código.
 
 Próximas fases:
 
@@ -139,18 +153,21 @@ estado do mundo é dado puro em memória (arquivos, serviços, devices, links, b
 |---|---|
 | 1. modelo do parque (6 nós, links, bus) | feito |
 | 2. `stepPlant` embrulhado como `devices` do `plc-1` + coleta de eventos | feito |
-| 3. parser + 10 comandos do console | feito |
-| 4. `ui/Terminal.tsx` | pendente |
-| 5. `ui/Estate.tsx` | pendente |
-| 6. layout de três zonas | pendente |
-| 7. `reboot` que não conserta | pendente |
-| 8. migrar o `s01` para o mundo e aposentar o loop antigo | pendente |
+| 3. parser + 11 comandos do console | feito |
+| 4. `ui/Terminal.tsx` | feito |
+| 5. `ui/Estate.tsx` | feito |
+| 6. layout de três zonas | feito |
+| 7. `reboot` que não conserta | feito |
+| 8. migrar o `s01` para o mundo e aposentar o loop antigo | feito |
 
-Enquanto 4–8 não acontecem, a UI ainda roda o loop de um nó só. O parque e o console já
-existem e são verificáveis por teste: `simulateWorld()` produz exatamente os mesmos números
-do loop do F0 (o teste compara os dois lado a lado), mais o bus de eventos.
+O loop antigo de um nó foi aposentado: `simulateWorld()` é a única simulação, roda no worker
+e devolve o incidente que o terminal lê. O `compileTick` compila o código do jogador num
+`tick` de 50 Hz com `Date`/`performance`/`setTimeout` bloqueados, e o worker mata loop
+infinito. Os testes do turno fixam números absolutos (4/20 seladas e pico ~179,5 °C com o
+código quebrado; 20/20 e pico ~179,6 °C com o fix), então uma regressão numérica quebra a
+suíte em vez de passar despercebida.
 
-## Limite conhecido do F0
+## Limite conhecido do turno 1
 
 Um "fix" que só remove o filtro exponencial também passa neste turno: 4 s de leitura
 inválida são recuperáveis. A discriminação fina (falhas repetidas, parâmetros mutados,
