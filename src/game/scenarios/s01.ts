@@ -57,11 +57,6 @@ function tick(dt, io) {
 export const s01: Scenario = {
   meta: {
     id: 'ch1-sensor-fantasma',
-    chapter: 1,
-    title: 'Turno 1 — a seladora parou de selar',
-    ticket: 'Chamado #1471 · Linha de selagem 1 · Encomendas atrasando desde as 14h',
-    symptom:
-      'A SEL-1 ligou normalmente. Selou as primeiras embalagens e, por volta dos 25 segundos, a fila parou no batente. O forno está frio e nenhum alarme disparou no painel.',
   },
   plant: {
     tickHz: 50,

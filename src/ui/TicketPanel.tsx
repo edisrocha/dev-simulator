@@ -1,7 +1,9 @@
 import { HAL_DOCS } from '../sim/hal'
 import type { Scenario } from '../game/scenario'
+import type { Ticket } from '../game/tickets/ticket'
 
 interface Props {
+  ticket: Ticket
   scenario: Scenario
   hintLevel: number
   onHint: () => void
@@ -9,16 +11,15 @@ interface Props {
   compact?: boolean
 }
 
-export function TicketPanel({ scenario, hintLevel, onHint, compact = false }: Props) {
-  const { meta, goals, hints } = scenario
+export function TicketPanel({ ticket, scenario, hintLevel, onHint, compact = false }: Props) {
+  const { goals, hints } = scenario
   return (
     <div className="card ticket">
       <div className="ticket-head">
-        <span className="chip">turno {meta.chapter}</span>
-        <span className="muted small">{meta.ticket}</span>
+        <span className="chip">{ticket.id}</span>
       </div>
-      <h1>{meta.title}</h1>
-      <p className="symptom">{meta.symptom}</p>
+      <h1>{ticket.title}</h1>
+      <p className="symptom">{ticket.symptom}</p>
 
       <div className={compact ? 'ticket-more' : undefined}>
         {compact ? (

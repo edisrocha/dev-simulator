@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent } from 'react'
 import type { Hypothesis } from './game/scenario'
-import { FIRST_SCENARIO } from './game/scenarios'
+import { currentTicket } from './game/tickets/current'
+import { scenarioOf } from './game/tickets/registry'
 import { applyReboot } from './world/actions'
 import { CONTROLLER_PATH } from './world/model'
 import type { World } from './world/model'
@@ -13,7 +14,14 @@ import { Estate } from './ui/Estate'
 import { Terminal } from './ui/Terminal'
 import { TicketPanel } from './ui/TicketPanel'
 
-const SCENARIO = FIRST_SCENARIO
+/**
+ * Resolvido uma vez, no escopo do módulo e antes de qualquer `useState`: os
+ * inicializadores de estado (código do editor, parque) dependem do `broken` e
+ * do `estate` do cenário certo. Os três caminhos de execução — `postMessage`,
+ * watchdog e `onerror` — usam exatamente esta resolução.
+ */
+const TICKET = currentTicket()
+const SCENARIO = scenarioOf(TICKET)
 
 const LAYOUT_KEY = 'sel1.layout.v1'
 const DEFAULT_COLS: [number, number, number] = [32, 38, 30]
@@ -118,6 +126,7 @@ export function App() {
   const runTurno = useCallback((nextSource: string) => {
     if (runningRef.current) return
     runningRef.current = true
+    runCountRef.current += 1
     setRunning(true)
 
     const worker = new Worker(new URL('./sim/runner.worker.ts', import.meta.url), {
@@ -157,7 +166,7 @@ export function App() {
       finish(failedWorldRun(SCENARIO, event.message || 'o worker morreu'))
     }
 
-    worker.postMessage({ source: nextSource, scenarioId: SCENARIO.meta.id })
+    worker.postMessage({ source: nextSource, ticketId: TICKET.id })
   }, [])
 
   // O turno já aconteceu quando a tela abre: roda o código entregue ao jogador
@@ -178,7 +187,6 @@ export function App() {
   // execução e o diagnóstico levam o jogador ao painel que acabou de mudar.
   useEffect(() => {
     if (result === null) return
-    runCountRef.current += 1
     if (runCountRef.current === 1) return
     scrollMidToBottom()
   }, [result, scrollMidToBottom])
@@ -284,7 +292,10 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <span className="logo">SEL-1</span>
-          <span className="muted small">turno de operação · capítulo {SCENARIO.meta.chapter}</span>
+          <span className="muted small">
+            turno de operação · chamado {TICKET.id} · tentativa{' '}
+            {Math.max(1, runCountRef.current)}
+          </span>
         </div>
         <div className="status">
           {running && <span className="chip chip-run">simulando…</span>}
@@ -350,6 +361,7 @@ export function App() {
           aria-label="Chamado, editor e resultado"
         >
           <TicketPanel
+            ticket={TICKET}
             scenario={SCENARIO}
             hintLevel={hintLevel}
             onHint={() => setHintLevel((level) => Math.min(level + 1, SCENARIO.hints.length))}
@@ -394,6 +406,27 @@ export function App() {
             <DiagnosePanel hypotheses={SCENARIO.hypotheses} wrong={wrong} onPick={pickHypothesis} />
           )}
 
+          {/*
+            A lição do reboot é justamente para quem tentou reiniciar: por isso
+            o aviso vive fora do painel de resultado, que só existe depois do
+            diagnóstico. Renderizado uma vez só, no caminho diagnosticado ou não.
+          */}
+          {result !== null && reincided && (
+            <div className="card result-card">
+              {!result.pass && (
+                <p className="notice">
+                  o mesmo defeito voltou — reiniciar não muda o código, e os números deste turno são
+                  os mesmos do turno quebrado.
+                </p>
+              )}
+              {result.pass && (
+                <p className="notice">
+                  passou porque o código mudou; reiniciar não teria resolvido.
+                </p>
+              )}
+            </div>
+          )}
+
           {diagnosed && result !== null && (
             <div className="card result-card">
               <div className="card-head">
@@ -406,17 +439,6 @@ export function App() {
                 </span>
               </div>
               {result.crashed !== null && <p className="crash">{result.crashed}</p>}
-              {reincided && !result.pass && (
-                <p className="notice">
-                  o mesmo defeito voltou — reiniciar não muda o código, e os números deste turno são
-                  os mesmos do turno quebrado.
-                </p>
-              )}
-              {reincided && result.pass && (
-                <p className="notice">
-                  passou porque o código mudou; reiniciar não teria resolvido.
-                </p>
-              )}
               <ul className="checks">
                 {result.checks.map((check) => (
                   <li key={check.id} className={check.ok ? 'ok' : 'bad'}>
@@ -441,7 +463,8 @@ export function App() {
                 ))}
               </ul>
               <p className="muted small">
-                Fim do F0.5. O próximo turno chega no capítulo 2 (contagem fantasma).
+                Fim deste chamado. O próximo entra pela mesma fila do plantão — comece pelo sintoma
+                e siga a evidência.
               </p>
             </div>
           )}

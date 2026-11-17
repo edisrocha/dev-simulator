@@ -17,12 +17,12 @@ export interface ScenarioGoals {
 }
 
 export interface Scenario {
+  /**
+   * `id` é a chave interna de conteúdo: liga um `Ticket` (`scenarioKey`) a este
+   * cenário. Não é texto de produto e nunca aparece na tela.
+   */
   meta: {
     id: string
-    chapter: number
-    title: string
-    ticket: string
-    symptom: string
   }
   plant: PlantConfig
   goals: ScenarioGoals
