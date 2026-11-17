@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { EditorState, Compartment } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { javascript } from '@codemirror/lang-javascript'
 import { oneDark } from '@codemirror/theme-one-dark'
 
@@ -45,7 +45,10 @@ export function Editor({ value, onChange, readOnly, focusLine }: Props) {
           highlightActiveLine(),
           highlightActiveLineGutter(),
           history(),
-          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          // Tab fica com o navegador: `indentWithTab` prendia o foco no editor
+          // (WCAG 2.1.2). A indentação continua no Enter e em Mod-] / Mod-[,
+          // que já vêm no defaultKeymap.
+          keymap.of([...defaultKeymap, ...historyKeymap]),
           javascript(),
           oneDark,
           EDITOR_THEME,

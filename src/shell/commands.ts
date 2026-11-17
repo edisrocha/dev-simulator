@@ -313,10 +313,17 @@ const signed = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(1)}`
  */
 function deviceValue(device: Device): string {
   switch (device.kind) {
-    case 'thermocouple':
-      return device.fault === 'timeout'
-        ? 'FAULT: timeout — /dev/ttyS0 sem resposta'
-        : 'ok'
+    case 'thermocouple': {
+      if (device.fault === 'timeout') return 'FAULT: timeout — /dev/ttyS0 sem resposta'
+      // O canal pode ter voltado: o contador é a memória dele. Um `ok` puro
+      // aqui contradiria o `dmesg` e ensinaria a leitura errada.
+      const count = device.faultCount ?? 0
+      if (count > 0) {
+        const at = (device.lastFaultAt ?? 0).toFixed(1)
+        return `ok agora — ${count} falha(s) no turno, última em ${at}s`
+      }
+      return 'ok'
+    }
     case 'relay':
       return device.value ? 'ON' : 'OFF'
     case 'photoelectric':

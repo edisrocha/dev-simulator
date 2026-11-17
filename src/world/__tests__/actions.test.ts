@@ -52,6 +52,16 @@ describe('reboot', () => {
     expect(b).toBe(a)
   })
 
+  it('apaga também o contador de falhas do canal', () => {
+    const thermoOf = (world: World) =>
+      getNode(world, 'plc-1').devices?.find((device) => device.kind === 'thermocouple')
+    expect(thermoOf(broken)?.faultCount).toBe(1)
+
+    const next = thermoOf(applyReboot(broken, 'plc-1'))
+    expect(next?.faultCount).toBeUndefined()
+    expect(next?.lastFaultAt).toBeUndefined()
+  })
+
   it('o defeito volta igual: o determinismo não é afetado pelo reboot', () => {
     // reiniciar não muda a execução: o mesmo código devolve os mesmos números
     const rebooted = applyReboot(broken, 'plc-1')

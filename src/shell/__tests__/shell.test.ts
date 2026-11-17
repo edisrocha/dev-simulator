@@ -83,6 +83,15 @@ describe('ls e cat', () => {
     const lines = runShell('cat -n /etc/sel1.conf', at()).lines
     expect(lines[0]?.text).toMatch(/^1 {2}cycle_hz=50$/)
   })
+
+  it('cat, tail e grep aceitam caminho sem barra inicial', () => {
+    expect(text(runShell('cat etc/sel1.conf', at()).lines)).toContain('cycle_hz=50')
+    // o mesmo arquivo do teste de `tail` acima, agora relativo
+    expect(runShell('tail -n 1 var/log/archive/orders-2026-11.csv', at('nas-1')).lines[0]?.text).toBe(
+      '8836,82,missing,178.4',
+    )
+    expect(text(runShell('grep cycle etc/sel1.conf', at()).lines)).toContain('cycle_hz=50')
+  })
 })
 
 describe('tail e grep', () => {
@@ -170,6 +179,14 @@ describe('sensors', () => {
     const thermo = getNode(world, 'plc-1').devices?.find((d) => d.kind === 'thermocouple')
     if (thermo) thermo.fault = 'timeout'
     expect(text(runShell('sensors', { host: 'plc-1', world }).lines)).toMatch(/FAULT/)
+  })
+
+  it('depois que o canal volta, reporta o contador em vez de um ok puro', () => {
+    // o mundo do fim do turno já viu a falha e o canal voltou; um `ok` aqui
+    // contradiria o dmesg e ensinaria a leitura errada
+    const lines = runShell('sensors', at()).lines.map((line) => line.text)
+    expect(lines.some((line) => /falha/.test(line))).toBe(true)
+    expect(lines.some((line) => /thermocouple\s+ok\s*$/.test(line))).toBe(false)
   })
 
   it('num servidor mostra só a placa', () => {

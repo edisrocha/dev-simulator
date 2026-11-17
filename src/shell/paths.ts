@@ -3,9 +3,9 @@ import type { VFile } from '../world/model'
 /**
  * O console não tem `cd`: não há para onde caminhar.
  * Todo caminho relativo é resolvido a partir da raiz, então `ls etc` e
- * `ls /etc` são a mesma coisa. Isso mantém o prompt honesto (só host, sem
- * diretório corrente que nunca muda) e obriga o jogador a usar o caminho
- * completo, que é o que funciona em plantão.
+ * `ls /etc` são a mesma coisa, e o mesmo vale para `cat`, `grep`, `edit`.
+ * Isso mantém o prompt honesto (só host, sem diretório corrente que nunca
+ * muda) sem obrigar o jogador a digitar a barra inicial em todo comando.
  */
 
 /** Normaliza para absoluto, sem `.`, `..` nem barras repetidas. */
@@ -42,7 +42,9 @@ export function basenameOf(path: string): string {
 
 /** Arquivo existe? Devolve a entrada, não um booleano, para o chamador usar. */
 export function getFile(files: Record<string, VFile>, path: string): VFile | undefined {
-  const normalized = normalizePath(path)
+  // Absolutiza aqui, não em cada comando: `cat etc/sel1.conf` e
+  // `cat /etc/sel1.conf` são o mesmo pedido.
+  const normalized = resolvePath(path)
   if (!Object.prototype.hasOwnProperty.call(files, normalized)) return undefined
   return files[normalized]
 }
@@ -55,7 +57,7 @@ export interface DirEntry {
 
 /** Diretórios são derivados dos caminhos: não existe diretório vazio. */
 export function listDir(files: Record<string, VFile>, dir: string): DirEntry[] {
-  const normalized = normalizePath(dir)
+  const normalized = resolvePath(dir)
   const base = normalized === '/' ? '/' : `${normalized}/`
   const seen = new Map<string, DirEntry>()
 

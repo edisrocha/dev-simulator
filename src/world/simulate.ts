@@ -69,8 +69,16 @@ function syncNodes(world: World, plant: Plant, index: BusIndex, dt: number): voi
     switch (device.kind) {
       case 'thermocouple': {
         const read = readTemp(plant)
+        const wasFaulted = device.fault === 'timeout'
         if (read !== undefined) device.value = read
         device.fault = read === undefined ? 'timeout' : undefined
+        // Conta a transição, não o tick: uma janela de 4 s de leitura inválida
+        // é uma falha, não ~200. Sem isso `sensors` viraria um contador de
+        // tempo de simulação em vez de um contador de erros de interface.
+        if (device.fault === 'timeout' && !wasFaulted) {
+          device.faultCount = (device.faultCount ?? 0) + 1
+          device.lastFaultAt = world.t
+        }
         break
       }
       case 'photoelectric':

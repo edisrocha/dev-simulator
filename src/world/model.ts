@@ -58,6 +58,15 @@ export interface Device {
   pin: number
   value: number
   fault?: 'timeout' | 'stuck'
+  /**
+   * Quantas vezes o canal falhou no turno. Conta **transições** para falha,
+   * não ticks: os 4 s de leitura ruim do cenário são uma falha, não 200.
+   * `sensors` lê este contador — é o que permite ao jogador ver que o canal
+   * falhou mesmo depois que ele voltou.
+   */
+  faultCount?: number
+  /** Segundo simulado da última transição para falha. */
+  lastFaultAt?: number
 }
 
 export interface NodeMetrics {

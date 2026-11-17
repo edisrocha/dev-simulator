@@ -211,3 +211,22 @@ describe('estado que a UI e o terminal leem', () => {
     expect(thermo?.value).toBeGreaterThan(0)
   })
 })
+
+describe('contador de falhas do canal', () => {
+  const thermoOf = (run: ReturnType<typeof simulateWorld>) =>
+    getNode(run.world, 'plc-1').devices?.find((d) => d.kind === 'thermocouple')
+
+  it('conta a janela de falha uma vez, não um tick por vez', () => {
+    const thermo = thermoOf(simulateWorld(s01.broken, s01World))
+    expect(thermo?.faultCount).toBe(1)
+    expect(thermo?.lastFaultAt).toBeCloseTo(25, 0)
+    // o canal já voltou: é o contador que guarda a evidência para `sensors`
+    expect(thermo?.fault).toBeUndefined()
+  })
+
+  it('o fix canônico não esconde a falha do hardware', () => {
+    const thermo = thermoOf(simulateWorld(s01.fixed, s01World))
+    expect(thermo?.faultCount).toBe(1)
+    expect(thermo?.lastFaultAt).toBeCloseTo(25, 0)
+  })
+})

@@ -92,10 +92,13 @@ Regras que o código impõe de propósito:
   (`ssh` devolve o nó de destino, `edit` devolve o arquivo a abrir). Um bug no console não
   corrompe o parque.
 - **`sensors` não entrega o diagnóstico.** Ele mostra o que o hardware expõe — placa, relé,
-  encoder — e, no termopar falho, `FAULT: timeout`. A temperatura do forno não aparece:
-  quem quiser a verdade física tem que consertar o canal.
-- **Sem `cd`.** Não há para onde caminhar: caminhos relativos resolvem da raiz e o prompt
-  mostra só host. Isso mantém o prompt honesto e treina o que se usa em plantão.
+  encoder — e conta as falhas do canal: no termopar falho, `FAULT: timeout`; depois que o
+  canal volta, `ok agora — 1 falha(s) no turno, última em 25.0s`, coerente com o `dmesg`.
+  Um `ok` puro ali contradiria o kernel e ensinaria a leitura errada. A temperatura do forno
+  não aparece: quem quiser a verdade física tem que consertar o canal.
+- **Sem `cd`.** Não há para onde caminhar: caminhos relativos resolvem da raiz, com ou sem
+  barra inicial (`cat etc/sel1.conf` é `cat /etc/sel1.conf`), e o prompt mostra só host.
+  Isso mantém o prompt honesto e treina o que se usa em plantão.
 - **Um comando por linha.** Sem pipes, redirecionamento ou glob — o parser recusa em vez de
   ignorar em silêncio.
 
@@ -105,8 +108,9 @@ editor. Escrever no prompt é só ler o parque — quem muda o mundo é a UI, a 
 intenção devolvida pelo comando.
 
 **`reboot` não conserta.** Ele reinicia o nó de verdade — uptime zera, serviços sobem de
-novo, o journal daquele nó é apagado — mas o programa em execução é o mesmo arquivo, com o
-mesmo mtime. Se você reiniciar sem mudar o código, o cartão do PLC fica verde, o histórico
+novo, o journal daquele nó é apagado e o contador de falhas do canal some com o
+`sensors` voltando a dizer `ok` — mas o programa em execução é o mesmo arquivo, com o
+mesmo mtime. Se você reiniciar sem mudar o código, o cartão do PLC fica verde, a evidência
 que provava o defeito se perde e o turno volta com os mesmos números (4/20 seladas, pico
 ~179,5 °C). A reincidência é determinística: reiniciar é uma pausa, não um conserto.
 

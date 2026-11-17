@@ -7,7 +7,9 @@ import type { World } from './model'
  *
  * O reboot é uma mentira plausível e é de propósito que seja:
  * - `state` volta a `ok`, então o cartão do estate fica verde;
- * - `fault` dos devices é limpo, então `sensors` para de acusar o canal;
+ * - `fault` dos devices é limpo — e, com ele, o contador de falhas do canal
+ *   (`faultCount`, `lastFaultAt`), que é evidência do turno: o reboot apaga o
+ *   rastro e `sensors` volta a dizer `ok`, mas o hardware continua o mesmo;
  * - o histórico daquele nó é apagado do bus, então `journalctl` não mostra
  *   mais o que aconteceu;
  * - o código do jogador não é tocado — o arquivo em `/opt/sel1/controller.js`
@@ -26,7 +28,11 @@ export function applyReboot(world: World, nodeId: string): World {
   node.uptimeSec = 0
   node.state = 'ok'
 
-  for (const device of node.devices ?? []) device.fault = undefined
+  for (const device of node.devices ?? []) {
+    device.fault = undefined
+    device.faultCount = undefined
+    device.lastFaultAt = undefined
+  }
 
   // O PLC reinicia relatando a última leitura que o canal entregou. Não é
   // física nova: é o último valor bom que já estava no device. Sem isso o

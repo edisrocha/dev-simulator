@@ -62,6 +62,8 @@ interface Props {
   node: Node
   /** o turno inicial já terminou? sem isso o bus está vazio e o log mente */
   ready: boolean
+  /** há um turno simulando agora: o console não aceita comando */
+  busy: boolean
   /** só este arquivo abre no editor neste turno */
   editablePath: string
   /** editor bloqueado até o diagnóstico — o terminal avisa, mas não edita */
@@ -76,6 +78,7 @@ export function Terminal({
   world,
   node,
   ready,
+  busy,
   editablePath,
   locked,
   onHost,
@@ -253,7 +256,7 @@ export function Terminal({
         className="term-form"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!ready) return
+          if (!ready || busy) return
           submit()
         }}
       >
@@ -266,8 +269,8 @@ export function Terminal({
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={onKeyDown}
-          disabled={!ready}
-          placeholder={ready ? 'um comando por linha — help' : 'o turno está rodando…'}
+          disabled={!ready || busy}
+          placeholder={busy ? 'o turno está rodando…' : 'um comando por linha — help'}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}

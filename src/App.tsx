@@ -45,6 +45,39 @@ function saveCols(cols: Cols): void {
   }
 }
 
+/**
+ * Move um divisor `delta` pontos percentuais respeitando os mesmos mínimos do
+ * drag. Usado pelo arrasto e pelo teclado, para os dois não divergirem.
+ */
+function shiftCols(base: Cols, index: 1 | 2, delta: number): Cols {
+  const [baseLeft, baseMid, baseRight] = base
+  let left = baseLeft
+  let mid = baseMid
+  let right = baseRight
+  if (index === 1) {
+    left += delta
+    mid -= delta
+  } else {
+    mid += delta
+    right -= delta
+  }
+  if (left < MIN_COL) {
+    mid -= MIN_COL - left
+    left = MIN_COL
+  }
+  if (mid < MIN_COL) {
+    if (index === 1) left -= MIN_COL - mid
+    else right -= MIN_COL - mid
+    mid = MIN_COL
+  }
+  if (right < MIN_COL) {
+    mid -= MIN_COL - right
+    right = MIN_COL
+  }
+  if (left < MIN_COL || mid < MIN_COL || right < MIN_COL) return base
+  return [left, mid, right]
+}
+
 interface Drag {
   index: 1 | 2
   startX: number
@@ -202,32 +235,8 @@ export function App() {
     const drag = dragRef.current
     if (!drag) return
     const delta = ((event.clientX - drag.startX) / drag.width) * 100
-    const [baseLeft, baseMid, baseRight] = drag.base
-    let left = baseLeft
-    let mid = baseMid
-    let right = baseRight
-    if (drag.index === 1) {
-      left += delta
-      mid -= delta
-    } else {
-      mid += delta
-      right -= delta
-    }
-    if (left < MIN_COL) {
-      mid -= MIN_COL - left
-      left = MIN_COL
-    }
-    if (mid < MIN_COL) {
-      if (drag.index === 1) left -= MIN_COL - mid
-      else right -= MIN_COL - mid
-      mid = MIN_COL
-    }
-    if (right < MIN_COL) {
-      mid -= MIN_COL - right
-      right = MIN_COL
-    }
-    if (left < MIN_COL || mid < MIN_COL || right < MIN_COL) return
-    const next: Cols = [left, mid, right]
+    const next = shiftCols(drag.base, drag.index, delta)
+    if (next === drag.base) return
     drag.next = next
     setCols(next)
   }
@@ -241,6 +250,22 @@ export function App() {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
     saveCols(drag.next)
+  }
+
+  /** Teclado no divisor: ←/→ movem 1%, Home volta ao layout padrão. */
+  const nudge = (index: 1 | 2, delta: number) => {
+    if (window.innerWidth <= 1280) return
+    const next = shiftCols(colsRef.current, index, delta)
+    if (next === colsRef.current) return
+    colsRef.current = next
+    setCols(next)
+    saveCols(next)
+  }
+
+  const resetCols = () => {
+    colsRef.current = DEFAULT_COLS
+    setCols(DEFAULT_COLS)
+    saveCols(DEFAULT_COLS)
   }
 
   const hostNode = world.nodes.find((node) => node.id === host) ?? world.nodes[0]
@@ -283,6 +308,7 @@ export function App() {
             world={world}
             node={hostNode}
             ready={result !== null}
+            busy={running}
             editablePath={CONTROLLER_PATH}
             locked={locked}
             onHost={selectNode}
@@ -294,8 +320,24 @@ export function App() {
         <div
           className="divider divider-1"
           role="separator"
+          tabIndex={0}
           aria-orientation="vertical"
           aria-label="redimensionar terminal e editor"
+          aria-valuemin={MIN_COL}
+          aria-valuemax={100 - 2 * MIN_COL}
+          aria-valuenow={Math.round(cols[0])}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault()
+              nudge(1, -1)
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault()
+              nudge(1, 1)
+            } else if (event.key === 'Home') {
+              event.preventDefault()
+              resetCols()
+            }
+          }}
           onPointerDown={startDrag(1)}
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
@@ -364,10 +406,15 @@ export function App() {
                 </span>
               </div>
               {result.crashed !== null && <p className="crash">{result.crashed}</p>}
-              {reincided && (
+              {reincided && !result.pass && (
                 <p className="notice">
                   o mesmo defeito voltou — reiniciar não muda o código, e os números deste turno são
                   os mesmos do turno quebrado.
+                </p>
+              )}
+              {reincided && result.pass && (
+                <p className="notice">
+                  passou porque o código mudou; reiniciar não teria resolvido.
                 </p>
               )}
               <ul className="checks">
@@ -403,8 +450,24 @@ export function App() {
         <div
           className="divider divider-2"
           role="separator"
+          tabIndex={0}
           aria-orientation="vertical"
           aria-label="redimensionar editor e parque"
+          aria-valuemin={2 * MIN_COL}
+          aria-valuemax={100 - MIN_COL}
+          aria-valuenow={Math.round(cols[0] + cols[1])}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault()
+              nudge(2, -1)
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault()
+              nudge(2, 1)
+            } else if (event.key === 'Home') {
+              event.preventDefault()
+              resetCols()
+            }
+          }}
           onPointerDown={startDrag(2)}
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
